@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>HadiNote</title>
+<meta name="description" content="Kanvas catatan dan referensi — papan, kolom, gambar, panah. Tersambung ke Google Drive." />
+<meta name="theme-color" content="#ffe278" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icons/icon-192.png" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
+<link rel="stylesheet" href="app.css?v=1" />
+<link rel="stylesheet" href="cv.css?v=1" />
+</head>
+<body>
+<div class="app-shell">
+  <header class="hn-head">
+    <div class="hn-logo"><span class="hn-logo-ic">📝</span><span>HadiNote</span></div>
+    <input id="search" class="hn-input hn-search" type="search" placeholder="Cari catatan atau isi kanvas…" autocomplete="off" />
+    <button id="sync-chip" class="sync-chip local" type="button"><span class="ico">💾</span><span class="txt">Hanya di perangkat ini</span></button>
+    <button id="btn-theme" class="btn btn-ghost btn-icon" type="button" title="Ganti tema">🌙</button>
+    <button id="btn-settings" class="btn btn-ghost btn-icon" type="button" title="Pengaturan">⚙</button>
+    <button id="btn-new" class="btn btn-primary" type="button">＋ Catatan baru</button>
+  </header>
+
+  <main>
+    <div id="notes" class="hn-grid"></div>
+    <div id="noresult" class="hn-empty hidden"><p>Tidak ada catatan yang cocok.</p></div>
+    <div id="empty" class="hn-empty hidden">
+      <div class="hn-empty-ic">📝</div>
+      <h2>Belum ada catatan</h2>
+      <p>Satu catatan = satu kanvas bebas: catatan tempel, teks, to-do, gambar, link, kolom, board bersarang, dan panah.</p>
+      <div class="hn-row center"><button id="btn-new2" class="btn btn-primary" type="button">＋ Buat catatan pertama</button><button id="btn-connect" class="btn btn-secondary" type="button">☁ Sambungkan Google Drive</button></div>
+    </div>
+  </main>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="core.js?v=1"></script>
+<script src="brief.js?v=1"></script>
+<script src="home.js?v=1"></script>
+</body>
+</html>
