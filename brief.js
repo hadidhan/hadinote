@@ -138,6 +138,8 @@ function openBrief(card) {
   document.addEventListener('keydown', cvKey);
   document.addEventListener('keyup', cvKeyUp);
   document.addEventListener('paste', cvPaste);
+  document.addEventListener('gesturestart', cvNoGesture);
+  document.addEventListener('gesturechange', cvNoGesture);
   cvUpdateHistoryBtns();
   cvRender();
   cvFit(true);
@@ -148,12 +150,16 @@ function closeBrief() {
   document.removeEventListener('keydown', cvKey);
   document.removeEventListener('keyup', cvKeyUp);
   document.removeEventListener('paste', cvPaste);
+  document.removeEventListener('gesturestart', cvNoGesture);
+  document.removeEventListener('gesturechange', cvNoGesture);
+  cvPanStop();
   cv.ov.remove();
   document.body.classList.remove('cv-open');
   cv = null;
   renderWorkflow();
 }
 
+function cvNoGesture(e) { e.preventDefault(); }
 let cvHintT = 0;
 /** petunjuk melayang (tidak menggeser tata letak); ms = hilang sendiri */
 function cvHint(t, ms) {
@@ -1344,6 +1350,7 @@ function cvWireViewport() {
     cvAddFiles([...e.dataTransfer.files], p, t && t.kind === 'col' ? { col: t.id } : null);
   });
   vp.addEventListener('pointerdown', cvPointerDown);
+  cvWireTouchPinch(vp);
   // klik kanan = tangan (geser kanvas); menu klik kanan bawaan hanya muncul di kolom teks bila tidak digeser
   vp.addEventListener('contextmenu', (e) => {
     const moved = cv.rPan && cv.rPan.moved; cv.rPan = null;
@@ -1352,32 +1359,66 @@ function cvWireViewport() {
   });
 }
 
-function cvStartPan(e) {
-  const last = new Map(cv.pointers);
-  const move = (ev) => {
-    if (!cv.pointers.has(ev.pointerId)) return;
-    ev.preventDefault();
-    const prev = last.get(ev.pointerId) || { x: ev.clientX, y: ev.clientY };
-    cv.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (cv.pointers.size >= 2) {
-      const [a, b] = [...cv.pointers.values()];
-      const [pa, pb] = [...last.values()];
+/* geser 1 jari + cubit (pinch) 2 jari. Satu set listener dipakai bersama supaya jari kedua bisa bergabung kapan saja. */
+let cvPanOn = false, cvPanLast = new Map();
+function cvPanMove(ev) {
+  if (!cv || !cv.pointers.has(ev.pointerId)) return;
+  ev.preventDefault();
+  const prev = cvPanLast.get(ev.pointerId) || { x: ev.clientX, y: ev.clientY };
+  cv.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (cv.pointers.size >= 2) {
+    const ids = [...cv.pointers.keys()].slice(0, 2);
+    const a = cv.pointers.get(ids[0]), b = cv.pointers.get(ids[1]);
+    const pa = cvPanLast.get(ids[0]), pb = cvPanLast.get(ids[1]);
+    if (pa && pb) {
       const d1 = Math.hypot(a.x - b.x, a.y - b.y), d0 = Math.hypot(pa.x - pb.x, pa.y - pb.y) || d1;
-      cvZoomAt(d1 / d0, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      if (d0 > 0) cvZoomAt(d1 / d0, (a.x + b.x) / 2, (a.y + b.y) / 2);
       cv.panX += ((a.x + b.x) - (pa.x + pb.x)) / 2; cv.panY += ((a.y + b.y) - (pa.y + pb.y)) / 2;
       cvApplyTransform();
-    } else { cv.panX += ev.clientX - prev.x; cv.panY += ev.clientY - prev.y; cvApplyTransform(); }
-    last.clear(); cv.pointers.forEach((v, k) => last.set(k, v));
-  };
-  const up = (ev) => {
-    cv.pointers.delete(ev.pointerId);
-    if (!cv.pointers.size) { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); }
-  };
-  if (cv.pointers.size === 1) {
-    document.addEventListener('pointermove', move, { passive: false });
-    document.addEventListener('pointerup', up);
-    document.addEventListener('pointercancel', up);
-  }
+    }
+  } else { cv.panX += ev.clientX - prev.x; cv.panY += ev.clientY - prev.y; cvApplyTransform(); }
+  cvPanLast = new Map(cv.pointers);
+}
+function cvPanUp(ev) {
+  if (!cv) { cvPanStop(); return; }
+  cv.pointers.delete(ev.pointerId);
+  cvPanLast = new Map(cv.pointers);
+  if (!cv.pointers.size) cvPanStop();
+}
+function cvPanStop() {
+  cvPanOn = false;
+  document.removeEventListener('pointermove', cvPanMove);
+  document.removeEventListener('pointerup', cvPanUp);
+  document.removeEventListener('pointercancel', cvPanUp);
+}
+function cvStartPan() {
+  cvPanLast = new Map(cv.pointers);
+  if (cvPanOn) return;
+  cvPanOn = true;
+  document.addEventListener('pointermove', cvPanMove, { passive: false });
+  document.addEventListener('pointerup', cvPanUp);
+  document.addEventListener('pointercancel', cvPanUp);
+}
+
+/** jari kedua menyentuh kanvas (di mana pun, juga di atas kartu) = langsung mode cubit/zoom; seretan kartu oleh jari pertama dibatalkan */
+function cvWireTouchPinch(vp) {
+  const pos = new Map(); // pointerId -> posisi jari yang sedang menyentuh
+  vp.addEventListener('pointermove', (e) => { if (e.pointerType === 'touch' && pos.has(e.pointerId)) pos.set(e.pointerId, { x: e.clientX, y: e.clientY }); }, true);
+  const rel = (e) => { if (e.pointerType === 'touch') pos.delete(e.pointerId); };
+  vp.addEventListener('pointerup', rel, true);
+  vp.addEventListener('pointercancel', rel, true);
+  vp.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    pos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pos.size !== 2) return;
+    if (e.target.closest('#cv-ctx') || e.target.closest('#cv-tpl-menu')) return;
+    e.stopPropagation(); e.preventDefault();
+    const firstId = [...pos.keys()][0];
+    if (document.activeElement && document.activeElement.blur && cv.ov.contains(document.activeElement)) document.activeElement.blur();
+    if (cv.dragging || dragActive) document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: firstId, pointerType: 'touch', bubbles: true }));
+    cv.pointers = new Map(pos);
+    cvStartPan();
+  }, true);
 }
 
 function cvPointerDown(e) {
