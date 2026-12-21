@@ -14,6 +14,6 @@ Beranda daftar catatan (cari, sematkan, warna, duplikat, hapus), mode gelap, cad
 2. Settings → Pages → Deploy from branch → `main` / root.
 3. Buka `https://hadidhan.github.io/hadinote/`.
 
-## Sambung Google Drive
+## Sambung Google Drive (bisa beberapa Drive; otomatis pindah bila penuh)
 Buka `HadiNote.gs` dan ikuti petunjuk di bagian atas file (sekali saja), lalu isi URL + kata sandi di ⚙ Pengaturan. Data catatan jadi `hadinote-data.json` dan gambar masuk folder `HadiNote Files` di Drive.
 Tanpa Drive, semua tetap tersimpan di perangkat (gambar kecil di-inline, maks 8 per catatan).

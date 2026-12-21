@@ -25,8 +25,12 @@ const hn = {
   status: 'local',   // local | saving | saved | error | offline
   statusMsg: '',
 };
-let hnCfg = { url: '', token: '', theme: 'light', auto: true, sort: 'updated' };
+let hnCfg = { drives: [], theme: 'light', auto: true, sort: 'updated' };
 try { Object.assign(hnCfg, JSON.parse(localStorage.getItem(HN_CFG_KEY) || '{}')); } catch (e) { /* abaikan */ }
+// pindahan dari versi satu Drive
+if (!Array.isArray(hnCfg.drives)) hnCfg.drives = [];
+if (hnCfg.url && !hnCfg.drives.length) hnCfg.drives.push({ id: 'd1', name: 'Drive 1', url: hnCfg.url, token: hnCfg.token || '' });
+delete hnCfg.url; delete hnCfg.token;
 function hnSaveCfg() { try { localStorage.setItem(HN_CFG_KEY, JSON.stringify(hnCfg)); } catch (e) { /* abaikan */ } }
 
 /* ---------- util ---------- */
@@ -82,9 +86,15 @@ async function compressForInline(file) {
 }
 
 /* ==========================================================================
-   Google Drive (skrip HadiNote.gs — sama seperti Storage.gs di Task Hub)
+   Google Drive (skrip HadiNote.gs). Bisa lebih dari satu Drive:
+   - Drive pertama = utama: menyimpan data catatan (kecil) + gambar.
+   - Gambar baru masuk ke Drive pertama yang masih lega; kalau penuh pindah ke berikutnya.
+   - Link gambar tetap jalan dari Drive mana pun, jadi semua tetap satu kanvas.
    ========================================================================== */
-function getMarkets() { return [{ id: 'hn', storageUrl: hnCfg.url, storageToken: hnCfg.token }]; }
+const HN_MARGIN = 60 * 1024 * 1024; // sisihkan 60 MB di tiap Drive
+function hnDrives() { return hnCfg.drives.filter((d) => d.url); }
+function hnDriveOn() { return hnDrives().length > 0; }
+function getMarkets() { const d = hnDrives()[0]; return [{ id: 'hn', storageUrl: d ? d.url : '', storageToken: d ? d.token : '' }]; }
 
 async function storageCall(mk, payload) {
   if (!mk || !mk.storageUrl) throw new Error('Google Drive belum disambung (Pengaturan).');
@@ -102,8 +112,22 @@ async function storageCall(mk, payload) {
   if (!j.ok && !j.conflict) throw new Error(j.error || 'Drive menolak permintaan.');
   return j;
 }
-function hnDriveOn() { return !!hnCfg.url; }
-function hnCall(payload) { return storageCall(getMarkets()[0], payload); }
+/** panggil satu Drive tertentu (default: Drive utama) */
+function hnCall(payload, drive) {
+  const d = drive || hnDrives()[0];
+  return storageCall({ storageUrl: d && d.url, storageToken: d && d.token }, payload);
+}
+
+/** sisa ruang Drive (dicek paling sering tiap 10 menit); null = skrip lama tanpa info */
+async function hnQuota(d, force) {
+  if (!force && d.qAt && Date.now() - d.qAt < 600000) return d.free;
+  try {
+    const q = await hnCall({ action: 'quota' }, d);
+    d.free = q.limit ? q.limit - q.used : null; d.used = q.used; d.limit = q.limit; d.qAt = Date.now();
+  } catch (e) { d.free = d.free == null ? null : d.free; d.qAt = Date.now(); }
+  return d.free;
+}
+function hnFmtBytes(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB'; }
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -117,7 +141,22 @@ async function uploadToMarket(marketId, file, folder) {
   if (!hnDriveOn()) throw new Error('Google Drive belum disambung (Pengaturan).');
   if (file.size > STORAGE_MAX_BYTES) throw new Error(`${file.name}: lebih dari 18 MB. Unggah lewat Drive lalu tempel linknya.`);
   const data = await fileToBase64(file);
-  return hnCall({ action: 'upload', name: file.name || 'file', mime: file.type || 'application/octet-stream', folder, data });
+  let lastErr = null;
+  for (const d of hnDrives()) {
+    if (d.fullAt && Date.now() - d.fullAt < 1800000) continue;
+    const free = await hnQuota(d);
+    if (free != null && free < file.size + HN_MARGIN) { d.fullAt = Date.now(); hnSaveCfg(); continue; }
+    try {
+      const up = await hnCall({ action: 'upload', name: file.name || 'file', mime: file.type || 'application/octet-stream', folder, data }, d);
+      up.drive = d.id; d.free = d.free == null ? null : d.free - file.size;
+      return up;
+    } catch (err) {
+      lastErr = err;
+      if (/penuh/i.test(err.message)) { d.fullAt = Date.now(); hnSaveCfg(); continue; }
+      throw err;
+    }
+  }
+  throw new Error(lastErr ? lastErr.message : 'Semua Drive penuh. Tambah Drive baru di Pengaturan.');
 }
 
 /* file catatan = isi folder Drive-nya (disimpan di note.files) */
@@ -133,9 +172,13 @@ async function wfSyncDriveFolder(note, { force = false } = {}) {
   if (!hnDriveOn()) return { added: 0, nostore: true };
   if (!force && Date.now() - (wfDriveSyncAt[note.id] || 0) < 45000) return { added: 0 };
   wfDriveSyncAt[note.id] = Date.now();
-  let res;
-  try { res = await hnCall({ action: 'list', folder: wfFolderOf(note) }); }
-  catch (err) { return { added: 0, error: err.message, outdated: /tidak dikenal/i.test(err.message) }; }
+  const res = { files: [] };
+  let firstErr = null, okN = 0;
+  for (const d of hnDrives()) {
+    try { const r = await hnCall({ action: 'list', folder: wfFolderOf(note) }, d); res.files.push(...(r.files || [])); okN++; }
+    catch (err) { if (!firstErr) firstErr = err; }
+  }
+  if (!okN && firstErr) return { added: 0, error: firstErr.message, outdated: /tidak dikenal/i.test(firstErr.message) };
   note.files = note.files || [];
   const known = new Set(note.files.map((f) => driveIdOf(f.url)).filter(Boolean));
   let added = 0;
@@ -363,7 +406,9 @@ async function hnRenderCanvasPng(card, board) {
       let im = await loadImg0(`https://lh3.googleusercontent.com/d/${id}=w1200`, true);
       if (im) return im;
       if (hnDriveOn()) {
-        try { const j = await hnCall({ action: 'thumb', id, w: 1200 }); im = await loadImg0(`data:${j.mime || 'image/png'};base64,${j.data}`); if (im) return im; } catch (e) { /* lanjut */ }
+        for (const d of hnDrives()) {
+          try { const j = await hnCall({ action: 'thumb', id, w: 1200 }, d); im = await loadImg0(`data:${j.mime || 'image/png'};base64,${j.data}`); if (im) return im; } catch (e) { /* coba Drive berikutnya */ }
+        }
       }
       return null;
     })());

@@ -173,12 +173,13 @@ function hnOpenSettings() {
   const m = hnModal(`
     <div class="hn-mh"><h3>⚙ Pengaturan</h3><button class="btn btn-ghost btn-sm" data-x>✕</button></div>
     <div class="hn-sec">
-      <h4>☁ Google Drive</h4>
+      <h4>☁ Google Drive (bisa lebih dari satu)</h4>
       <p class="hn-p sm">Catatan dan gambar disimpan di Drive-mu lewat skrip <b>HadiNote.gs</b> (sama seperti Storage.gs di Task Hub). Tanpa Drive, semuanya tetap tersimpan di perangkat ini.</p>
-      <label class="hn-l">URL Aplikasi Web (…/exec)<input class="hn-input" id="s-url" placeholder="https://script.google.com/macros/s/…/exec" value="${escapeHTML(hnCfg.url)}" /></label>
-      <label class="hn-l">Kata sandi<input class="hn-input" id="s-tok" type="password" autocomplete="off" value="${escapeHTML(hnCfg.token)}" /></label>
+      <div id="s-drives"></div>
+      <div class="hn-row"><button class="btn btn-secondary btn-sm" id="s-add">＋ Tambah Drive</button></div>
+      <p class="hn-p sm">Drive 1 = utama (menyimpan data catatan). Gambar baru masuk ke Drive pertama yang masih lega; kalau penuh otomatis pindah ke Drive berikutnya. Semua tetap satu kanvas.</p>
       <label class="hn-ck"><input type="checkbox" id="s-auto" ${hnCfg.auto ? 'checked' : ''} /> Sinkron otomatis setelah mengedit</label>
-      <div class="hn-row"><button class="btn btn-primary btn-sm" id="s-test">Simpan &amp; tes</button><button class="btn btn-secondary btn-sm" id="s-sync">🔄 Sinkron sekarang</button><button class="btn btn-ghost btn-sm" id="s-copy">📋 Salin skrip HadiNote.gs</button></div>
+      <div class="hn-row"><button class="btn btn-primary btn-sm" id="s-test">Simpan &amp; tes semua</button><button class="btn btn-secondary btn-sm" id="s-sync">🔄 Sinkron sekarang</button><button class="btn btn-ghost btn-sm" id="s-copy">📋 Salin skrip HadiNote.gs</button></div>
       <p class="hn-p sm" id="s-msg"></p>
       <details class="hn-det"><summary>Cara pasang skrip (sekali saja)</summary>
         <ol>
@@ -187,8 +188,9 @@ function hnOpenSettings() {
           <li>Pilih fungsi <code>izinkan</code> → Jalankan → setujui izin.</li>
           <li>Deploy → Deployment baru → Aplikasi web → Jalankan sebagai: <b>Saya</b>, akses: <b>Siapa saja</b>.</li>
           <li>Salin URL <code>…/exec</code> ke kolom di atas, isi kata sandi yang sama, lalu <b>Simpan &amp; tes</b>.</li>
+          <li><b>Drive penuh?</b> Ulangi langkah 1–5 di akun Google lain, lalu klik <b>＋ Tambah Drive</b>.</li>
         </ol>
-        <p class="hn-p sm">Sudah punya Storage.gs dari Task Hub? URL-nya bisa dipakai untuk <b>gambar</b>, tetapi catatan baru ikut tersinkron antar perangkat setelah memakai HadiNote.gs.</p>
+        <p class="hn-p sm">Skrip lama (Storage.gs / HadiNote v1) masih bisa dipakai untuk gambar, tetapi info sisa ruang dan pindah otomatis saat penuh butuh HadiNote.gs v2 — perbarui lewat Deploy → Kelola deployment → Versi baru.</p>
       </details>
     </div>
     <div class="hn-sec">
@@ -202,19 +204,45 @@ function hnOpenSettings() {
       <select class="hn-input slim" id="s-sort"><option value="updated" ${hnCfg.sort === 'updated' ? 'selected' : ''}>Urut: terbaru diubah</option><option value="name" ${hnCfg.sort === 'name' ? 'selected' : ''}>Urut: nama</option></select></div>
     </div>`, { wide: true });
   const msg = (t, bad) => { const e = m.q('#s-msg'); e.textContent = t; e.className = 'hn-p sm' + (bad ? ' bad' : ''); };
-  const read = () => { hnCfg.url = m.q('#s-url').value.trim(); hnCfg.token = m.q('#s-tok').value; hnCfg.auto = m.q('#s-auto').checked; hnSaveCfg(); };
+  const drawDrives = () => {
+    const box = m.q('#s-drives');
+    if (!hnCfg.drives.length) hnCfg.drives.push({ id: uid('d'), name: 'Drive 1', url: '', token: '' });
+    box.innerHTML = hnCfg.drives.map((d, i) => {
+      const pct = d.limit ? Math.min(100, Math.round((d.used / d.limit) * 100)) : 0;
+      return `<div class="hn-drive" data-i="${i}">
+        <div class="hn-dh"><input class="hn-input slim" data-f="name" value="${escapeHTML(d.name || 'Drive ' + (i + 1))}" />${i === 0 ? '<span class="hn-tag">utama</span>' : ''}<span class="hn-sp"></span>${hnCfg.drives.length > 1 ? '<button class="btn btn-ghost btn-sm" data-del title="Hapus Drive ini dari daftar">✕</button>' : ''}</div>
+        <label class="hn-l">URL Aplikasi Web (…/exec)<input class="hn-input" data-f="url" placeholder="https://script.google.com/macros/s/…/exec" value="${escapeHTML(d.url || '')}" /></label>
+        <label class="hn-l">Kata sandi<input class="hn-input" data-f="token" type="password" autocomplete="off" value="${escapeHTML(d.token || '')}" /></label>
+        <div class="hn-q">${d.limit ? `<div class="hn-bar"><i style="width:${pct}%" class="${pct > 90 ? 'hot' : ''}"></i></div><small>${hnFmtBytes(d.used)} dari ${hnFmtBytes(d.limit)} terpakai${d.fullAt && Date.now() - d.fullAt < 1800000 ? ' · penuh, dilewati' : ''}</small>` : '<small>Belum dicek</small>'}</div>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('.hn-drive').forEach((el) => {
+      const d = hnCfg.drives[+el.dataset.i];
+      el.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener('input', () => { d[inp.dataset.f] = inp.dataset.f === 'token' ? inp.value : inp.value.trim(); hnSaveCfg(); }));
+      const del = el.querySelector('[data-del]');
+      if (del) del.addEventListener('click', () => { hnCfg.drives.splice(+el.dataset.i, 1); hnSaveCfg(); drawDrives(); });
+    });
+  };
+  const read = () => { hnCfg.auto = m.q('#s-auto').checked; hnCfg.drives = hnCfg.drives.filter((d, i) => d.url || i === 0); hnSaveCfg(); };
+  drawDrives();
   m.q('[data-x]').addEventListener('click', () => { read(); m.close(); hnRefreshChip(); });
   m.q('#s-copy').addEventListener('click', hnCopyScript);
+  m.q('#s-add').addEventListener('click', () => { hnCfg.drives.push({ id: uid('d'), name: 'Drive ' + (hnCfg.drives.length + 1), url: '', token: '' }); hnSaveCfg(); drawDrives(); });
   m.q('#s-test').addEventListener('click', async () => {
-    read(); if (!hnCfg.url) { msg('Isi URL dulu.', true); return; }
+    read(); if (!hnDriveOn()) { msg('Isi URL dulu.', true); return; }
     msg('Menghubungi Drive…');
-    try {
-      const r = await hnCall({ action: 'ping' });
-      msg('✓ Tersambung. Folder: ' + (r.folder || 'ok') + (r.hn ? '' : ' — skrip ini belum HadiNote.gs, sinkron catatan antar perangkat belum aktif (gambar tetap jalan).'), !r.hn);
-      if (r.hn) hnCloudSync({ quiet: false });
-    } catch (e) { msg('⚠ ' + e.message, true); }
+    const out = []; let bad = false;
+    for (const d of hnDrives()) {
+      try {
+        const r = await hnCall({ action: 'ping' }, d);
+        d.used = r.used; d.limit = r.limit; d.qAt = Date.now(); d.free = r.limit ? r.limit - r.used : null; d.fullAt = 0;
+        if (!r.hn) { bad = true; out.push(`${d.name}: tersambung, tapi skrip belum HadiNote.gs.`); } else out.push(`${d.name}: ✓`);
+      } catch (e) { bad = true; out.push(`${d.name}: ⚠ ${e.message}`); }
+    }
+    hnSaveCfg(); drawDrives(); msg(out.join('  ·  '), bad);
+    if (!bad) hnCloudSync({ quiet: false });
   });
-  m.q('#s-sync').addEventListener('click', async () => { read(); if (!hnCfg.url) { msg('Isi URL dulu.', true); return; } msg('Menyinkron…'); await hnCloudSync({ quiet: false }); msg(hn.status === 'saved' ? '✓ Sinkron selesai.' : '⚠ ' + hn.statusMsg, hn.status !== 'saved'); renderHome(); });
+  m.q('#s-sync').addEventListener('click', async () => { read(); if (!hnDriveOn()) { msg('Isi URL dulu.', true); return; } msg('Menyinkron…'); await hnCloudSync({ quiet: false }); msg(hn.status === 'saved' ? '✓ Sinkron selesai.' : '⚠ ' + hn.statusMsg, hn.status !== 'saved'); renderHome(); });
   m.q('#s-dark').addEventListener('change', (e) => { hnCfg.theme = e.target.checked ? 'dark' : 'light'; hnSaveCfg(); hnApplyTheme(); });
   m.q('#s-sort').addEventListener('change', (e) => { hnCfg.sort = e.target.value; hnSaveCfg(); renderHome(); });
   m.q('#s-exp').addEventListener('click', () => {

@@ -1,6 +1,6 @@
 /* HadiNote — Service Worker: jaringan dulu, salinan tersimpan bila offline */
-const CACHE = 'hadinote-v1';
-const CORE = ['./', './index.html', './app.css?v=1', './cv.css?v=1', './core.js?v=1', './brief.js?v=1', './home.js?v=1', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'hadinote-v2';
+const CORE = ['./', './index.html', './app.css?v=2', './cv.css?v=2', './core.js?v=2', './brief.js?v=2', './home.js?v=2', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

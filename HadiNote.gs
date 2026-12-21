@@ -1,5 +1,5 @@
 /**
- * HadiNote — skrip Google Drive (HadiNote.gs v1)
+ * HadiNote — skrip Google Drive (HadiNote.gs v2: tambah info sisa ruang & tolak unggah bila Drive penuh)
  *
  * Satu skrip ini mengurus dua hal di Google Drive milikmu:
  *   1. Gambar & file kanvas  → folder "HadiNote Files" (satu subfolder per catatan)
@@ -18,6 +18,10 @@
  *      Yang memiliki akses: Siapa saja
  * 5. Salin URL Aplikasi Web (…/exec).
  * 6. Di HadiNote: ⚙ Pengaturan → tempel URL dan kata sandi → "Simpan & tes".
+ *
+ * Drive penuh? Pasang salinan skrip ini di akun Google lain (langkah 1–5), lalu tambahkan sebagai
+ * Drive kedua di ⚙ Pengaturan. Gambar baru otomatis masuk ke Drive yang masih lega; data catatan
+ * tetap di Drive pertama. Gambar lama tetap tampil dari Drive asalnya.
  *
  * Kalau skrip ini diperbarui: Deploy → Kelola deployment → ✏️ → Versi: Versi baru → Deploy
  * (URL tetap sama).
@@ -60,7 +64,7 @@ function izinkan() {
 }
 
 function doGet() {
-  return json_({ ok: true, service: 'hadinote', version: 1 });
+  return json_({ ok: true, service: 'hadinote', version: 2 });
 }
 
 function doPost(e) {
@@ -69,7 +73,10 @@ function doPost(e) {
     if (!req.token || req.token !== SECRET) return json_({ ok: false, error: 'Kata sandi salah.' });
 
     if (req.action === 'ping') {
-      return json_({ ok: true, hn: true, folder: rootFolder_().getUrl() });
+      return json_({ ok: true, hn: true, v: 2, folder: rootFolder_().getUrl(), used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit() });
+    }
+    if (req.action === 'quota') {
+      return json_({ ok: true, used: DriveApp.getStorageUsed(), limit: DriveApp.getStorageLimit() });
     }
 
     /* ----- data catatan ----- */
@@ -130,6 +137,8 @@ function doPost(e) {
       const bytes = Utilities.base64Decode(String(req.data || ''));
       if (!bytes.length) return json_({ ok: false, error: 'File kosong.' });
       if (bytes.length > MAX_BYTES) return json_({ ok: false, error: 'File terlalu besar (maks 18 MB). Unggah lewat Drive lalu tempel linknya.' });
+      const lim = DriveApp.getStorageLimit();
+      if (lim && lim - DriveApp.getStorageUsed() < bytes.length + 20 * 1024 * 1024) return json_({ ok: false, error: 'Drive penuh.' });
       const folder = getFolder_(rootFolder_(), safeName_(req.folder || 'Umum'));
       const file = folder.createFile(Utilities.newBlob(bytes, String(req.mime || 'application/octet-stream'), safeName_(req.name)));
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
